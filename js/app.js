@@ -1,5 +1,5 @@
-import * as DB from './db.js';
-import { ITEMS, ITEM_ORDER, RARITIES, BOXES, BOX_ORDER, LEVELS, LEVEL_ORDER, rollItem, REVIEW_MS } from './game.js';
+import * as DB from './db.js?v=2';
+import { ITEMS, ITEM_ORDER, RARITIES, BOXES, BOX_ORDER, LEVELS, LEVEL_ORDER, rollItem, REVIEW_MS } from './game.js?v=2';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
