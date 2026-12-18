@@ -47,14 +47,22 @@ service cloud.firestore {
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['goalTitle', 'goalTarget', 'goalBase']));
     }
 
-    // A kid never adds stars or coins to himself: a manager does, on approval.
-    // Opening a box: only coins go down, items go up.
+    // A kid marks a task: stars and coins go up by exactly the points of the completion
+    // written in the same batch. Opening a box: only coins go down, items go up.
+    function doneOk(uid, d, o) {
+      let cp = /databases/$(database)/documents/completions/$(d.lastDone);
+      let c = getAfter(cp).data;
+      return !exists(cp) && c.uid == uid
+        && d.stars == o.stars + c.points && d.coins == o.coins + c.points;
+    }
     function kidSelf(uid) {
       let d = request.resource.data;
       let o = resource.data;
       let keys = d.diff(o).affectedKeys();
-      return keys.hasOnly(['coins', 'items'])
-        && isInt(d.coins) && d.coins >= 0 && d.coins < o.coins;
+      return keys.hasOnly(['stars', 'coins', 'items', 'lastDone'])
+        && isInt(d.coins) && d.coins >= 0
+        && ((keys.hasAny(['lastDone']) && doneOk(uid, d, o))
+            || (!keys.hasAny(['lastDone', 'stars']) && d.coins < o.coins));
     }
 
     match /users/{uid} {
@@ -105,7 +113,7 @@ service cloud.firestore {
       let t = get(/databases/$(database)/documents/tasks/$(c.taskId)).data;
       let k = me();
       return c.uid == request.auth.uid && k.role == 'kid'
-        && c.status == 'pending' && c.credited == false && c.at == request.time
+        && c.status == 'pending' && !('credited' in c) && c.at == request.time
         && isInt(c.points) && c.points == t.points
         && (cid == c.uid + '_' + c.taskId + '_' + dk(request.time + duration.value(2, 'h'))
             || cid == c.uid + '_' + c.taskId + '_' + dk(request.time + duration.value(3, 'h')))

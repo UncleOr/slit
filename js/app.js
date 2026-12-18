@@ -1,5 +1,5 @@
-import * as DB from './db.js?v=6';
-import { ITEMS, ITEM_ORDER, RARITIES, BOXES, BOX_ORDER, LEVELS, LEVEL_ORDER, rollItem, CANCEL_MS, dayKey, ROLES } from './game.js?v=6';
+import * as DB from './db.js?v=7';
+import { ITEMS, ITEM_ORDER, RARITIES, BOXES, BOX_ORDER, LEVELS, LEVEL_ORDER, rollItem, CANCEL_MS, dayKey, ROLES } from './game.js?v=7';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -348,18 +348,18 @@ BIND.tasks = (v) => v.addEventListener('click', async (e) => {
   if (!b) return;
   const t = S.tasks.find((x) => x.id === b.dataset.done);
   if (!t) return;
-  const seenKey = `slit-done-seen3-${S.me.id}`;
+  const seenKey = `slit-done-seen2-${S.me.id}`;
   let seen = false;
   try { seen = localStorage.getItem(seenKey) === '1'; } catch {}
   if (!seen) {
-    const ok = await ask({ title: 'סיימת את המשימה?', text: `<b>${esc(t.title)}</b><br>המשימה נשלחת לאישור. אחרי שמבוגר יאשר, יגיעו אליך ${t.points} ⭐ ו-${t.points} 🪙.`, ok: 'כן, סיימתי!', cancel: 'עוד לא' });
+    const ok = await ask({ title: 'סיימת את המשימה?', text: `<b>${esc(t.title)}</b><br>מקבלים עכשיו ${t.points} ⭐ ו-${t.points} 🪙. אם המשימה לא בוצעה, מבוגר יכול לבטל אותה עד מחר באותה שעה.`, ok: 'כן, סיימתי!', cancel: 'עוד לא' });
     if (!ok) return;
     try { localStorage.setItem(seenKey, '1'); } catch {}
   }
   busy(b, true);
   try {
     await DB.completeTask(S.me, t);
-    toast('נשלח לאישור ⏳');
+    fly(`+${t.points} ⭐ +${t.points} 🪙`);
   } catch (er) { toast(DB.friendlyError(er), 'bad'); busy(b, false); }
 });
 
@@ -518,7 +518,7 @@ VIEWS.review = () => {
     return `<div class="rev"><div><b>${esc(c.name)}</b> · ${esc(c.title)} <span class="plus">+${c.points}</span><small>${ago(c.atMs)}</small></div>${st}${act}</div>`;
   };
   return `<section class="card"><h3>מה בוצע היום</h3>${open.length ? open.map(row).join('') : '<p class="empty">אין כרגע משימות לבדוק.</p>'}
-    <small>הכוכבים והמטבעות נכנסים לילד רק אחרי אישור. טעית? אפשר לבטל אישור עד 24 שעות אחריו.</small></section>
+    <small>הכוכבים והמטבעות נכנסים לילד מיד. אם משימה לא בוצעה, אפשר לבטל אותה עד 24 שעות אחרי.</small></section>
     <section class="card"><h3>היסטוריה</h3>${rest.length ? rest.map(row).join('') : '<p class="empty">עוד אין משימות.</p>'}</section>`;
 };
 BIND.review = (v) => v.addEventListener('click', async (e) => {

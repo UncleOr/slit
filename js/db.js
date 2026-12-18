@@ -8,8 +8,8 @@ import {
   getFirestore, connectFirestoreEmulator, doc, getDoc, setDoc, updateDoc, deleteDoc,
   collection, onSnapshot, writeBatch, increment, serverTimestamp, query, orderBy, limit, where,
 } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
-import { firebaseConfig } from './config.js?v=6';
-import { DEFAULT_TASKS, LEVELS, BOXES, dayKey } from './game.js?v=6';
+import { firebaseConfig } from './config.js?v=7';
+import { DEFAULT_TASKS, LEVELS, BOXES, dayKey } from './game.js?v=7';
 
 const params = new URLSearchParams(location.search);
 export const EMU = ['localhost', '127.0.0.1'].includes(location.hostname) && params.has('emu');
@@ -193,8 +193,8 @@ export const addTask = (t, by) => setDoc(doc(collection(db, 'tasks')), { ...t, o
 export const updateTask = (id, data) => updateDoc(doc(db, 'tasks', id), data);
 export const deleteTask = (id) => deleteDoc(doc(db, 'tasks', id));
 
-// ---- completions ("סיימתי!" waits for a manager; stars and coins arrive on approval; 24 hours to undo)
-// credited: false = not paid yet. Older completions have no "credited" field: they were paid when marked.
+// ---- completions ("סיימתי!": stars and coins at once; a manager can cancel for 24 hours)
+// credited: false marks a few completions from a short-lived version that waited for approval: they pay on approval.
 const compOf = (d) => {
   const x = d.data({ serverTimestamps: 'estimate' });
   const atMs = x.at ? x.at.toMillis() : Date.now();
@@ -211,8 +211,9 @@ export async function completeTask(me, task) {
   const b = writeBatch(db);
   b.set(doc(db, 'completions', id), {
     uid: me.id, name: me.name, taskId: task.id, title: task.title, points: task.points,
-    status: 'pending', credited: false, at: serverTimestamp(), day,
+    status: 'pending', at: serverTimestamp(), day,
   });
+  b.update(userRef(me.id), { stars: increment(task.points), coins: increment(task.points), lastDone: id });
   await b.commit();
 }
 export const isPaid = (c) => c.credited !== false;
