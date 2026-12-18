@@ -1,21 +1,31 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    // ---- who is asking
     function signedIn() { return request.auth != null; }
     function settingsPath() { return /databases/$(database)/documents/meta/settings; }
-    function isAdmin() {
-      return signedIn() && exists(settingsPath()) && get(settingsPath()).data.adminUid == request.auth.uid;
-    }
+    function userPath(id) { return /databases/$(database)/documents/users/$(id); }
+    function hasMe() { return signedIn() && exists(userPath(request.auth.uid)); }
+    function me() { return get(userPath(request.auth.uid)).data; }
+    function isHead() { return hasMe() && me().role in ['head', 'admin']; }
+    function isTeacher() { return hasMe() && me().role == 'teacher'; }
+    function isParent() { return hasMe() && me().role == 'parent'; }
+    function myGroup() { return me().get('groupId', null); }
+    // a teacher manages the kids and parents of their own group
+    function teacherOf(u) { return isTeacher() && myGroup() != null && u.get('groupId', null) == myGroup(); }
+    // a parent manages the kids that list them
+    function parentOf(u) { return isParent() && request.auth.uid in u.get('parentIds', []); }
+    function managesKid(u) { return u.role == 'kid' && (isHead() || teacherOf(u) || parentOf(u)); }
     function isInt(v) { return v is int; }
+    function dk(t) { return string(t.year()) + '-' + string(t.month()) + '-' + string(t.day()); }
 
     // Public: the login page needs to know whether the app was set up.
     match /meta/settings {
       allow read: if true;
-      // First run only: whoever sets the app up becomes its admin.
+      // First run only: whoever sets the app up becomes the head manager.
       allow create: if signedIn() && !exists(settingsPath())
         && request.resource.data.adminUid == request.auth.uid;
-      allow update: if isAdmin()
-        && request.resource.data.adminUid == resource.data.adminUid;
+      allow update: if isHead();
       allow delete: if false;
     }
 
@@ -25,49 +35,107 @@ service cloud.firestore {
       allow list: if false;
       allow create: if (signedIn() && !exists(settingsPath())
                         && getAfter(settingsPath()).data.adminUid == request.auth.uid)
-                    || isAdmin();
-      allow update, delete: if isAdmin();
+                    || isHead() || isTeacher();
+      allow update, delete: if isHead() || isTeacher();
+    }
+
+    match /groups/{gid} {
+      allow read: if signedIn();
+      allow create, delete: if isHead();
+      allow update: if isHead()
+        || (isTeacher() && myGroup() == gid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['goalTitle', 'goalTarget', 'goalBase']));
+    }
+
+    // A kid marks a task: stars and coins go up by exactly the points of the completion
+    // written in the same batch. Opening a box: only coins go down, items go up.
+    function doneOk(uid, d, o) {
+      let cp = /databases/$(database)/documents/completions/$(d.lastDone);
+      let c = getAfter(cp).data;
+      return !exists(cp) && c.uid == uid
+        && d.stars == o.stars + c.points && d.coins == o.coins + c.points;
+    }
+    function kidSelf(uid) {
+      let d = request.resource.data;
+      let o = resource.data;
+      let keys = d.diff(o).affectedKeys();
+      return keys.hasOnly(['stars', 'coins', 'items', 'lastDone'])
+        && isInt(d.coins) && d.coins >= 0
+        && ((keys.hasAny(['lastDone']) && doneOk(uid, d, o))
+            || (!keys.hasAny(['lastDone', 'stars']) && d.coins < o.coins));
     }
 
     match /users/{uid} {
       allow read: if signedIn();
-      // The admin's own profile, created together with the settings on first run.
       allow create: if (signedIn() && request.auth.uid == uid
-                        && request.resource.data.role == 'admin'
+                        && request.resource.data.role == 'head'
                         && !exists(settingsPath())
                         && getAfter(settingsPath()).data.adminUid == uid)
-                    || (isAdmin() && request.resource.data.role == 'kid');
-      allow update: if isAdmin()
-        || (request.auth.uid == uid
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['points', 'earned', 'items'])
-            && isInt(request.resource.data.points)
-            && request.resource.data.points >= 0
-            && request.resource.data.points - resource.data.points <= 100
-            && request.resource.data.earned >= resource.data.earned
-            && request.resource.data.earned - resource.data.earned <= 100);
-      allow delete: if isAdmin() && resource.data.role == 'kid';
+                    || isHead()
+                    || (isTeacher() && request.resource.data.role in ['kid', 'parent']
+                        && request.resource.data.get('groupId', null) == myGroup());
+      allow update: if isHead()
+        || (teacherOf(resource.data) && resource.data.role in ['kid', 'parent']
+            && request.resource.data.role == resource.data.role
+            && request.resource.data.get('groupId', null) == myGroup())
+        || (parentOf(resource.data) && resource.data.role == 'kid'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['stars', 'coins'])
+            && isInt(request.resource.data.coins) && request.resource.data.coins >= 0)
+        || (signedIn() && request.auth.uid == uid && resource.data.role == 'kid' && kidSelf(uid));
+      allow delete: if isHead()
+        || (teacherOf(resource.data) && resource.data.role in ['kid', 'parent']);
     }
 
+    // ---- tasks. scope: all | group (groupId) | kid (kidId)
+    function validTask(t) {
+      return isInt(t.points) && t.points >= 1 && t.points <= 100 && t.scope in ['all', 'group', 'kid'];
+    }
+    function canScope(t) {
+      return isHead()
+        || (isTeacher() && ((t.scope == 'group' && t.get('groupId', null) == myGroup())
+                            || (t.scope == 'kid' && teacherOf(get(userPath(t.kidId)).data))))
+        || (isParent() && t.scope == 'kid' && parentOf(get(userPath(t.kidId)).data));
+    }
+    function canEditTask(t) {
+      return isHead() || t.get('createdBy', '') == request.auth.uid || (isTeacher() && canScope(t));
+    }
     match /tasks/{id} {
       allow read: if signedIn();
-      allow write: if isAdmin();
+      allow create: if signedIn() && validTask(request.resource.data)
+        && request.resource.data.createdBy == request.auth.uid && canScope(request.resource.data);
+      allow update: if signedIn() && validTask(request.resource.data)
+        && canEditTask(resource.data) && canScope(request.resource.data);
+      allow delete: if signedIn() && canEditTask(resource.data);
     }
 
-    match /completions/{id} {
+    // ---- completions: once a day per task (the id holds the date), 24 hours to cancel
+    function completionOk(cid, c) {
+      let t = get(/databases/$(database)/documents/tasks/$(c.taskId)).data;
+      let k = me();
+      return c.uid == request.auth.uid && k.role == 'kid'
+        && c.status == 'pending' && c.at == request.time
+        && isInt(c.points) && c.points == t.points
+        && (cid == c.uid + '_' + c.taskId + '_' + dk(request.time + duration.value(2, 'h'))
+            || cid == c.uid + '_' + c.taskId + '_' + dk(request.time + duration.value(3, 'h')))
+        && (t.get('scope', 'all') == 'all'
+            || (t.scope == 'group' && t.groupId == k.get('groupId', null))
+            || (t.scope == 'kid' && t.kidId == request.auth.uid));
+    }
+    match /completions/{cid} {
       allow read: if signedIn();
-      allow create: if signedIn()
-        && request.resource.data.uid == request.auth.uid
-        && request.resource.data.status == 'pending'
-        && isInt(request.resource.data.points)
-        && request.resource.data.points > 0
-        && request.resource.data.points <= 100;
-      allow update, delete: if isAdmin();
+      allow create: if hasMe() && completionOk(cid, request.resource.data);
+      allow update: if request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'by'])
+        && (isHead() || (hasMe() && managesKid(get(userPath(resource.data.uid)).data)))
+        && ((request.resource.data.status == 'approved' && resource.data.status == 'pending')
+            || (request.resource.data.status == 'cancelled' && resource.data.status != 'cancelled'
+                && request.time < resource.data.at + duration.value(24, 'h')));
+      allow delete: if isHead();
     }
 
     match /openings/{id} {
       allow read: if signedIn();
       allow create: if signedIn() && request.resource.data.uid == request.auth.uid;
-      allow update, delete: if isAdmin();
+      allow update, delete: if isHead();
     }
   }
 }

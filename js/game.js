@@ -60,4 +60,20 @@ export const DEFAULT_TASKS = [
   { title: 'לעזור להכין ארוחת ערב', level: 'hard' },
 ];
 
-export const REVIEW_MS = 10 * 60 * 1000; // the 10 minute check window
+// A manager can cancel a finished task for 24 hours after it was marked.
+export const CANCEL_MS = 24 * 60 * 60 * 1000;
+
+// Today's date in Israel as "2026-12-18" without zero padding ("2026-12-8").
+// A task can be marked once a day; the rules check this key against the server clock.
+export function dayKey(d = new Date()) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Jerusalem', year: 'numeric', month: 'numeric', day: 'numeric' })
+    .formatToParts(d).map((x) => [x.type, x.value]));
+  return `${+p.year}-${+p.month}-${+p.day}`;
+}
+
+export const ROLES = {
+  head:    { name: 'מנהל ראשי' },
+  teacher: { name: 'מורה' },
+  parent:  { name: 'הורה' },
+  kid:     { name: 'ילד' },
+};

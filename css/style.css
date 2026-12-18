@@ -101,7 +101,7 @@ input:focus, select:focus { border-color: #8b5cf6; background: #fff; }
 
 .tabs {
   position: fixed; bottom: 0; left: 50%; transform: translateX(-50%); width: min(560px, 100%); z-index: 6;
-  display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; background: #fff;
+  display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; background: #fff;
   border-radius: 24px 24px 0 0; padding: 8px 8px calc(8px + env(safe-area-inset-bottom)); box-shadow: 0 -6px 24px rgba(28,10,90,.25);
 }
 .tabs button {
@@ -289,3 +289,20 @@ input:focus, select:focus { border-color: #8b5cf6; background: #fff; }
   .shell { padding-top: 8px; }
   .boxes, .items { gap: 16px; }
 }
+
+/* v2: stars + coins, managers */
+.top .pts { padding: 5px 10px 5px 12px; font-size: 17px; }
+.pts.coins { order: 2; }
+.chip.pair { gap: 2px; padding: 3px 8px; }
+.chip.pair .st { margin-inline-end: 4px; }
+.chip.pair .st:last-child { margin-inline-end: 0; }
+.task.did .t-name { color: var(--muted); }
+.kid small.sub { color: var(--muted); font-size: 13px; }
+.tag-in { display: inline-block; background: #ede9fe; color: #6d28d9; border-radius: 999px; padding: 1px 8px; font-size: 12px; font-weight: 600; vertical-align: middle; }
+.lead.small { font-size: 14px; opacity: .9; }
+.fly { font-size: 34px; white-space: nowrap; }
+fieldset.checks { border: 0; padding: 0; margin: 0; }
+.checks .check { display: flex; align-items: center; gap: 10px; padding: 8px 4px; border-bottom: 1px solid var(--line); font-weight: 500; cursor: pointer; }
+.checks .check input { width: 20px; height: 20px; padding: 0; flex: none; accent-color: #7c3aed; }
+.modal-card select { width: 100%; }
+@media (max-width: 380px) { .top { gap: 6px; } .who { font-size: 16px; } .top .logo span { font-size: 22px; } .top .logo img { width: 28px; height: 28px; } }
