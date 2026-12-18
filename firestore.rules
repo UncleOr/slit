@@ -1,0 +1,73 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function settingsPath() { return /databases/$(database)/documents/meta/settings; }
+    function isAdmin() {
+      return signedIn() && exists(settingsPath()) && get(settingsPath()).data.adminUid == request.auth.uid;
+    }
+    function isInt(v) { return v is int; }
+
+    // Public: the login page needs to know whether the app was set up.
+    match /meta/settings {
+      allow read: if true;
+      // First run only: whoever sets the app up becomes its admin.
+      allow create: if signedIn() && !exists(settingsPath())
+        && request.resource.data.adminUid == request.auth.uid;
+      allow update: if isAdmin()
+        && request.resource.data.adminUid == resource.data.adminUid;
+      allow delete: if false;
+    }
+
+    // name hash -> login account. Readable one by one (to log in), never listable.
+    match /logins/{id} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if (signedIn() && !exists(settingsPath())
+                        && getAfter(settingsPath()).data.adminUid == request.auth.uid)
+                    || isAdmin();
+      allow update, delete: if isAdmin();
+    }
+
+    match /users/{uid} {
+      allow read: if signedIn();
+      // The admin's own profile, created together with the settings on first run.
+      allow create: if (signedIn() && request.auth.uid == uid
+                        && request.resource.data.role == 'admin'
+                        && !exists(settingsPath())
+                        && getAfter(settingsPath()).data.adminUid == uid)
+                    || (isAdmin() && request.resource.data.role == 'kid');
+      allow update: if isAdmin()
+        || (request.auth.uid == uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['points', 'earned', 'items'])
+            && isInt(request.resource.data.points)
+            && request.resource.data.points >= 0
+            && request.resource.data.points - resource.data.points <= 100
+            && request.resource.data.earned >= resource.data.earned
+            && request.resource.data.earned - resource.data.earned <= 100);
+      allow delete: if isAdmin() && resource.data.role == 'kid';
+    }
+
+    match /tasks/{id} {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
+
+    match /completions/{id} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && isInt(request.resource.data.points)
+        && request.resource.data.points > 0
+        && request.resource.data.points <= 100;
+      allow update, delete: if isAdmin();
+    }
+
+    match /openings/{id} {
+      allow read: if signedIn();
+      allow create: if signedIn() && request.resource.data.uid == request.auth.uid;
+      allow update, delete: if isAdmin();
+    }
+  }
+}
