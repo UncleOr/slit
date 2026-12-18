@@ -1,5 +1,5 @@
-import * as DB from './db.js?v=2';
-import { ITEMS, ITEM_ORDER, RARITIES, BOXES, BOX_ORDER, LEVELS, LEVEL_ORDER, rollItem, REVIEW_MS } from './game.js?v=2';
+import * as DB from './db.js?v=3';
+import { ITEMS, ITEM_ORDER, RARITIES, BOXES, BOX_ORDER, LEVELS, LEVEL_ORDER, rollItem, REVIEW_MS } from './game.js?v=3';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -244,8 +244,14 @@ BIND.tasks = (v) => v.addEventListener('click', async (e) => {
   if (!b) return;
   const t = S.tasks.find((x) => x.id === b.dataset.done);
   if (!t) return;
-  const ok = await ask({ title: 'סיימת את המשימה?', text: `<b>${esc(t.title)}</b><br>מקבלים ${t.points} ⭐ עכשיו, והמנהל יכול לבדוק ב-10 הדקות הקרובות.`, ok: 'כן, סיימתי!', cancel: 'עוד לא' });
-  if (!ok) return;
+  const seenKey = `slit-done-seen-${S.me.id}`;
+  let seen = false;
+  try { seen = localStorage.getItem(seenKey) === '1'; } catch {}
+  if (!seen) {
+    const ok = await ask({ title: 'סיימת את המשימה?', text: `<b>${esc(t.title)}</b><br>מקבלים ${t.points} ⭐ עכשיו, והמנהל יכול לבדוק ב-10 הדקות הקרובות.`, ok: 'כן, סיימתי!', cancel: 'עוד לא' });
+    if (!ok) return;
+    try { localStorage.setItem(seenKey, '1'); } catch {}
+  }
   busy(b, true);
   try {
     await DB.completeTask(S.me, t);
