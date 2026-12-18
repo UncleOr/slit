@@ -8,8 +8,8 @@ import {
   getFirestore, connectFirestoreEmulator, doc, getDoc, setDoc, updateDoc, deleteDoc,
   collection, onSnapshot, writeBatch, increment, serverTimestamp, query, orderBy, limit,
 } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
-import { firebaseConfig } from './config.js?v=3';
-import { DEFAULT_TASKS, LEVELS, BOXES } from './game.js?v=3';
+import { firebaseConfig } from './config.js?v=4';
+import { DEFAULT_TASKS, LEVELS, BOXES } from './game.js?v=4';
 
 const params = new URLSearchParams(location.search);
 export const EMU = ['localhost', '127.0.0.1'].includes(location.hostname) && params.has('emu');

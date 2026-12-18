@@ -1,5 +1,5 @@
-import * as DB from './db.js?v=3';
-import { ITEMS, ITEM_ORDER, RARITIES, BOXES, BOX_ORDER, LEVELS, LEVEL_ORDER, rollItem, REVIEW_MS } from './game.js?v=3';
+import * as DB from './db.js?v=4';
+import { ITEMS, ITEM_ORDER, RARITIES, BOXES, BOX_ORDER, LEVELS, LEVEL_ORDER, rollItem, REVIEW_MS } from './game.js?v=4';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -165,7 +165,10 @@ function startApp() {
 function setTab(tab) {
   S.tab = tab;
   $$('.tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
-  const v = $('#view');
+  // a fresh <main> per tab, so click handlers from the previous visit never stack up
+  const old = $('#view');
+  const v = old.cloneNode(false);
+  old.replaceWith(v);
   v.innerHTML = SCAFFOLD[tab] ? SCAFFOLD[tab]() : '<div data-region="main"></div>';
   if (BIND[tab]) BIND[tab](v);
   window.scrollTo(0, 0);
