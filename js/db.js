@@ -8,8 +8,8 @@ import {
   getFirestore, connectFirestoreEmulator, doc, getDoc, setDoc, updateDoc, deleteDoc,
   collection, onSnapshot, writeBatch, increment, serverTimestamp, query, orderBy, limit, where,
 } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
-import { firebaseConfig } from './config.js?v=5';
-import { DEFAULT_TASKS, LEVELS, BOXES, dayKey } from './game.js?v=5';
+import { firebaseConfig } from './config.js?v=6';
+import { DEFAULT_TASKS, LEVELS, BOXES, dayKey } from './game.js?v=6';
 
 const params = new URLSearchParams(location.search);
 export const EMU = ['localhost', '127.0.0.1'].includes(location.hostname) && params.has('emu');
@@ -193,10 +193,12 @@ export const addTask = (t, by) => setDoc(doc(collection(db, 'tasks')), { ...t, o
 export const updateTask = (id, data) => updateDoc(doc(db, 'tasks', id), data);
 export const deleteTask = (id) => deleteDoc(doc(db, 'tasks', id));
 
-// ---- completions ("סיימתי!": stars and coins now, 24 hours to cancel, once a day per task)
+// ---- completions ("סיימתי!" waits for a manager; stars and coins arrive on approval; 24 hours to undo)
+// credited: false = not paid yet. Older completions have no "credited" field: they were paid when marked.
 const compOf = (d) => {
   const x = d.data({ serverTimestamps: 'estimate' });
-  return { id: d.id, ...x, atMs: x.at ? x.at.toMillis() : Date.now() };
+  const atMs = x.at ? x.at.toMillis() : Date.now();
+  return { id: d.id, ...x, atMs, okMs: x.approvedAt ? x.approvedAt.toMillis() : atMs };
 };
 export const watchCompletions = (cb) =>
   onSnapshot(query(collection(db, 'completions'), orderBy('at', 'desc'), limit(300)), (qs) => cb(qs.docs.map(compOf)));
@@ -209,16 +211,22 @@ export async function completeTask(me, task) {
   const b = writeBatch(db);
   b.set(doc(db, 'completions', id), {
     uid: me.id, name: me.name, taskId: task.id, title: task.title, points: task.points,
-    status: 'pending', at: serverTimestamp(), day,
+    status: 'pending', credited: false, at: serverTimestamp(), day,
   });
-  b.update(userRef(me.id), { stars: increment(task.points), coins: increment(task.points), lastDone: id });
   await b.commit();
 }
-export const approveCompletion = (c, by) => updateDoc(doc(db, 'completions', c.id), { status: 'approved', by });
+export const isPaid = (c) => c.credited !== false;
+export async function approveCompletion(c, kid, by) {
+  const b = writeBatch(db);
+  if (isPaid(c)) { b.update(doc(db, 'completions', c.id), { status: 'approved', by }); return b.commit(); }
+  b.update(doc(db, 'completions', c.id), { status: 'approved', by, credited: true, approvedAt: serverTimestamp() });
+  if (kid) b.update(userRef(kid.id), { stars: increment(c.points), coins: increment(c.points) });
+  await b.commit();
+}
 export async function cancelCompletion(c, kid, by) {
   const b = writeBatch(db);
   b.update(doc(db, 'completions', c.id), { status: 'cancelled', by });
-  if (kid) b.update(userRef(kid.id), { stars: increment(-c.points), coins: Math.max(0, (kid.coins || 0) - c.points) });
+  if (kid && isPaid(c)) b.update(userRef(kid.id), { stars: increment(-c.points), coins: Math.max(0, (kid.coins || 0) - c.points) });
   await b.commit();
 }
 

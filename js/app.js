@@ -1,5 +1,5 @@
-import * as DB from './db.js?v=5';
-import { ITEMS, ITEM_ORDER, RARITIES, BOXES, BOX_ORDER, LEVELS, LEVEL_ORDER, rollItem, CANCEL_MS, dayKey, ROLES } from './game.js?v=5';
+import * as DB from './db.js?v=6';
+import { ITEMS, ITEM_ORDER, RARITIES, BOXES, BOX_ORDER, LEVELS, LEVEL_ORDER, rollItem, CANCEL_MS, dayKey, ROLES } from './game.js?v=6';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -66,7 +66,11 @@ function ago(ms) {
   const d = Math.floor(h / 24);
   return d === 1 ? 'אתמול' : `לפני ${d} ימים`;
 }
-const canCancel = (c) => ['pending', 'approved'].includes(c.status) && Date.now() - c.atMs < CANCEL_MS;
+// not paid yet: approve or reject any time. Paid: can be undone for 24 hours after the payment.
+const waiting = (c) => c.status === 'pending' && !DB.isPaid(c);
+const canUndo = (c) => ['pending', 'approved'].includes(c.status) && DB.isPaid(c) && Date.now() - c.okMs < CANCEL_MS;
+const canCancel = (c) => waiting(c) || canUndo(c);
+const isOff = (c) => ['cancelled', 'rejected'].includes(c.status);
 const star = '<span class="st" aria-hidden="true">⭐</span>';
 const coin = '<span class="st" aria-hidden="true">🪙</span>';
 
@@ -217,7 +221,16 @@ function startApp() {
   S.subs.push(DB.watchGroups((g) => { S.groups = g.sort(byName); loaded('groups'); }));
   S.subs.push(DB.watchSettings((s) => { S.settings = s; loaded('settings'); }));
   S.subs.push(isKid()
-    ? DB.watchMyCompletions(S.me.id, (c) => { S.comps = c.sort((a, b) => b.atMs - a.atMs); loaded('comps'); })
+    ? DB.watchMyCompletions(S.me.id, (c) => {
+      // a manager just approved: celebrate on the kid's screen
+      const was = new Map(S.comps.map((x) => [x.id, x]));
+      if (S.loaded && S.loaded.comps) {
+        const gain = c.filter((x) => x.status === 'approved' && x.credited === true && was.get(x.id) && !DB.isPaid(was.get(x.id)))
+          .reduce((n, x) => n + x.points, 0);
+        if (gain) setTimeout(() => fly(`+${gain} ⭐ +${gain} 🪙`), 300);
+      }
+      S.comps = c.sort((a, b) => b.atMs - a.atMs); loaded('comps');
+    })
     : DB.watchCompletions((c) => { S.comps = c; loaded('comps'); }));
   const tabs = isKid() ? KID_TABS : managerTabs();
   root.className = 'shell ' + (isKid() ? 'kid' : 'admin');
@@ -301,11 +314,18 @@ VIEWS.tasks = () => {
   const today = dayKey();
   const mine = S.comps.filter((c) => c.uid === S.me.id || (S.me.prevIds || []).includes(c.uid));
   const todays = new Map(mine.filter((c) => c.day === today).map((c) => [c.taskId, c]));
-  const cancelled = mine.filter((c) => ['cancelled', 'rejected'].includes(c.status) && Date.now() - c.atMs < 2 * CANCEL_MS);
+  const cancelled = mine.filter((c) => isOff(c) && Date.now() - c.atMs < 2 * CANCEL_MS);
+  const pend = mine.filter(waiting);
   let h = goalCard(goalOf(S.me));
+  if (pend.length) {
+    const sum = pend.reduce((n, c) => n + c.points, 0);
+    h += `<section class="card"><h3>מחכות לאישור</h3>${pend.map((c) => `<div class="live"><div class="timer">⏳</div>
+      <div><b>${esc(c.title)}</b><small>${c.points} ⭐ ו-${c.points} 🪙 ייכנסו אחרי אישור</small></div></div>`).join('')}
+      ${pend.length > 1 ? `<small>סך הכול מחכים לך ${sum} ⭐ ו-${sum} 🪙</small>` : ''}</section>`;
+  }
   if (cancelled.length) {
-    h += `<section class="card"><h3>בוטלו</h3>${cancelled.map((c) => `<div class="live no"><div class="timer">✗</div>
-      <div><b>${esc(c.title)}</b><small>המשימה בוטלה, וירדו ${c.points} ⭐ ו-${c.points} 🪙</small></div></div>`).join('')}</section>`;
+    h += `<section class="card"><h3>לא אושרו</h3>${cancelled.map((c) => `<div class="live no"><div class="timer">✗</div>
+      <div><b>${esc(c.title)}</b><small>${DB.isPaid(c) ? `המשימה בוטלה, וירדו ${c.points} ⭐ ו-${c.points} 🪙` : 'המשימה לא אושרה'}</small></div></div>`).join('')}</section>`;
   }
   const list = tasksFor(S.me);
   if (!list.length) return h + `<section class="card empty">עוד אין משימות. הן יופיעו כאן בקרוב.</section>`;
@@ -315,8 +335,9 @@ VIEWS.tasks = () => {
     h += `<section class="card"><h3>${LEVELS[lv].icon} ${LEVELS[lv].name}</h3>${lvl.map((t) => {
       const c = todays.get(t.id);
       const btn = !c ? `<button class="btn small go" data-done="${t.id}">סיימתי!</button>`
-        : ['cancelled', 'rejected'].includes(c.status) ? '<span class="chip bad">בוטל</span>'
-          : '<span class="chip ok">✓ היום</span>';
+        : isOff(c) ? '<span class="chip bad">לא אושר</span>'
+          : waiting(c) ? '<span class="chip warn">⏳ מחכה</span>'
+            : '<span class="chip ok">✓ היום</span>';
       return `<div class="task ${c ? 'did' : ''}"><div class="t-name">${esc(t.title)}</div><span class="chip pair">${t.points}${star}${t.points}${coin}</span>${btn}</div>`;
     }).join('')}</section>`;
   }
@@ -327,18 +348,18 @@ BIND.tasks = (v) => v.addEventListener('click', async (e) => {
   if (!b) return;
   const t = S.tasks.find((x) => x.id === b.dataset.done);
   if (!t) return;
-  const seenKey = `slit-done-seen2-${S.me.id}`;
+  const seenKey = `slit-done-seen3-${S.me.id}`;
   let seen = false;
   try { seen = localStorage.getItem(seenKey) === '1'; } catch {}
   if (!seen) {
-    const ok = await ask({ title: 'סיימת את המשימה?', text: `<b>${esc(t.title)}</b><br>מקבלים עכשיו ${t.points} ⭐ ו-${t.points} 🪙. אם המשימה לא בוצעה, אפשר לבטל אותה עד מחר באותה שעה.`, ok: 'כן, סיימתי!', cancel: 'עוד לא' });
+    const ok = await ask({ title: 'סיימת את המשימה?', text: `<b>${esc(t.title)}</b><br>המשימה נשלחת לאישור. אחרי שמבוגר יאשר, יגיעו אליך ${t.points} ⭐ ו-${t.points} 🪙.`, ok: 'כן, סיימתי!', cancel: 'עוד לא' });
     if (!ok) return;
     try { localStorage.setItem(seenKey, '1'); } catch {}
   }
   busy(b, true);
   try {
     await DB.completeTask(S.me, t);
-    fly(`+${t.points} ⭐ +${t.points} 🪙`);
+    toast('נשלח לאישור ⏳');
   } catch (er) { toast(DB.friendlyError(er), 'bad'); busy(b, false); }
 });
 
@@ -480,24 +501,24 @@ function reviewList() {
   if (!S.me || isKid()) return { open: [], rest: [] };
   const ids = new Set(myKids().flatMap((k) => [k.id, ...(k.prevIds || [])]));
   const mine = S.comps.filter((c) => isHead() || ids.has(c.uid));
-  const open = mine.filter((c) => c.status === 'pending' && Date.now() - c.atMs < CANCEL_MS);
+  const open = mine.filter((c) => waiting(c) || (c.status === 'pending' && canUndo(c)));
   return { open, rest: mine.filter((c) => !open.includes(c)).slice(0, 40) };
 }
 VIEWS.review = () => {
   const { open, rest } = reviewList();
   const row = (c) => {
-    const left = Math.ceil((CANCEL_MS - (Date.now() - c.atMs)) / 3600e3);
+    const left = Math.ceil((CANCEL_MS - (Date.now() - c.okMs)) / 3600e3);
     let st;
-    if (['cancelled', 'rejected'].includes(c.status)) st = '<span class="chip bad">בוטל</span>';
-    else if (c.status === 'approved') st = '<span class="chip ok">אושר</span>';
-    else if (canCancel(c)) st = `<span class="chip warn">אפשר לבטל עוד ${left === 1 ? 'שעה' : left + ' שעות'}</span>`;
+    if (isOff(c)) st = `<span class="chip bad">${DB.isPaid(c) ? 'בוטל' : 'לא אושר'}</span>`;
+    else if (waiting(c)) st = '<span class="chip warn">⏳ מחכה לאישור</span>';
+    else if (canUndo(c)) st = `<span class="chip ${c.status === 'approved' ? 'ok' : 'warn'}">${c.status === 'approved' ? 'אושר · ' : ''}אפשר לבטל עוד ${left === 1 ? 'שעה' : left + ' שעות'}</span>`;
     else st = '<span class="chip ok">אושר</span>';
-    const act = `<div class="row-btns tight">${c.status === 'pending' && canCancel(c) ? `<button class="btn small go" data-ok="${c.id}">✓ אישור</button>` : ''}
-      ${canCancel(c) ? `<button class="btn small danger" data-no="${c.id}">✗ ביטול</button>` : ''}</div>`;
+    const act = `<div class="row-btns tight">${c.status === 'pending' ? `<button class="btn small go" data-ok="${c.id}">✓ אישור</button>` : ''}
+      ${canCancel(c) ? `<button class="btn small danger" data-no="${c.id}">${waiting(c) ? '✗ לא אושר' : '✗ ביטול'}</button>` : ''}</div>`;
     return `<div class="rev"><div><b>${esc(c.name)}</b> · ${esc(c.title)} <span class="plus">+${c.points}</span><small>${ago(c.atMs)}</small></div>${st}${act}</div>`;
   };
   return `<section class="card"><h3>מה בוצע היום</h3>${open.length ? open.map(row).join('') : '<p class="empty">אין כרגע משימות לבדוק.</p>'}
-    <small>הכוכבים והמטבעות נכנסים לילד מיד. אם משימה לא בוצעה, אפשר לבטל אותה עד 24 שעות אחרי.</small></section>
+    <small>הכוכבים והמטבעות נכנסים לילד רק אחרי אישור. טעית? אפשר לבטל אישור עד 24 שעות אחריו.</small></section>
     <section class="card"><h3>היסטוריה</h3>${rest.length ? rest.map(row).join('') : '<p class="empty">עוד אין משימות.</p>'}</section>`;
 };
 BIND.review = (v) => v.addEventListener('click', async (e) => {
@@ -507,13 +528,14 @@ BIND.review = (v) => v.addEventListener('click', async (e) => {
   if (!c) return;
   const kid = userById(c.uid);
   if (b.dataset.no) {
-    const y = await ask({ title: 'לבטל את המשימה?', text: `${esc(c.name)} · ${esc(c.title)}<br>ירדו ${c.points} ⭐ ו-${c.points} 🪙.`, ok: 'כן, לבטל', danger: true });
+    const paid = DB.isPaid(c);
+    const y = await ask({ title: paid ? 'לבטל את המשימה?' : 'לא לאשר את המשימה?', text: `${esc(c.name)} · ${esc(c.title)}<br>${paid ? `ירדו ${c.points} ⭐ ו-${c.points} 🪙.` : 'הילד לא יקבל עליה כוכבים ומטבעות.'}`, ok: paid ? 'כן, לבטל' : 'כן, לא לאשר', danger: true });
     if (!y) return;
   }
   busy(b, true);
   try {
-    if (b.dataset.ok) await DB.approveCompletion(c, S.me.id); else await DB.cancelCompletion(c, kid, S.me.id);
-    toast(b.dataset.ok ? 'אושר' : 'בוטל');
+    if (b.dataset.ok) await DB.approveCompletion(c, kid, S.me.id); else await DB.cancelCompletion(c, kid, S.me.id);
+    toast(b.dataset.ok ? (DB.isPaid(c) ? 'אושר' : `אושר · ${c.points} ⭐ נכנסו ל${c.name}`) : 'בוטל');
   } catch (er) { toast(DB.friendlyError(er), 'bad'); busy(b, false); }
 });
 
